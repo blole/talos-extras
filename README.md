@@ -31,6 +31,20 @@ rules:
       subject: https://github.com/blole/talos-extras/.github/workflows/build.yaml@refs/heads/main
 ```
 
+Installers that a person approved also have a signature of blole.dev's own key, whose public half is [`blole.dev.pub`](blole.dev.pub).
+That key isn't on GitHub, so a node that asks for it doesn't have to trust what happens there:
+
+```yaml
+rules:
+  - image: ghcr.io/blole/talos-extras/*
+    publicKey:
+      certificate: |
+        -----BEGIN PUBLIC KEY-----
+        ...
+```
+
+`signature.yaml` puts it with the image, which only a workflow here can do.
+
 ## How it works
 
 Talos's kernel only loads modules signed with a key that is made during the kernel's build and thrown away after it.
