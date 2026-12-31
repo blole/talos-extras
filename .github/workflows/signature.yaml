@@ -1,0 +1,55 @@
+# Puts blole.dev's signature beside GitHub's on an installer.
+# It is made elsewhere, once a person approved that very image, and sent here as a repository_dispatch event,
+# as only a workflow of this repository can write to its images.
+name: signature
+
+on:
+  repository_dispatch:
+    types: [signature]
+
+permissions:
+  contents: read
+  packages: write
+
+# Two at once could each leave the other's out of an image's list of signatures.
+concurrency:
+  group: signature-${{ github.event.client_payload.image }}
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IMAGE: ${{ github.event.client_payload.image }}
+      SIGNATURE: ${{ github.event.client_payload.signature }}
+      BUNDLE: application/vnd.dev.sigstore.bundle.v0.3+json
+      ORAS: ghcr.io/oras-project/oras:v1.5.0@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      # The image it is for is what was signed, not what the tag is by now.
+      - name: Check it
+        run: |
+          repository=${IMAGE%:*}
+          [[ $repository =~ ^ghcr\.io/${{ github.repository }}/installer-[a-z0-9-]+$ ]]
+          printf %s "$SIGNATURE" > signature.json
+          digest=$(jq -r '.dsseEnvelope.payload | @base64d | fromjson | .subject[0].digest.sha256' signature.json)
+          [[ $digest =~ ^[0-9a-f]{64}$ ]]
+          cosign verify-blob-attestation --key=blole.dev.pub --rekor-threshold=0 --bundle=signature.json \
+            --type=https://sigstore.dev/cosign/sign/v1 --digest="$digest" --digestAlg=sha256
+          echo "SIGNED=$repository@sha256:$digest" >> "$GITHUB_ENV"
+
+      - name: Put it with the image
+        run: |
+          if cosign verify --key=blole.dev.pub --rekor-threshold=0 "$SIGNED" > /dev/null; then
+            echo "It has it already."
+            exit
+          fi
+          echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
+            --volume "$PWD:/workspace:ro" "$ORAS" attach --no-tty --artifact-type="$BUNDLE" "$SIGNED" "signature.json:$BUNDLE"
+          .github/retry cosign verify --key=blole.dev.pub --rekor-threshold=0 "$SIGNED"
