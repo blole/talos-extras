@@ -1,0 +1,206 @@
+name: build
+
+on:
+  push:
+    paths:
+      - .github/retry
+      - .github/workflows/build.yaml
+      - nvidia-580/**
+      - versions.env
+  workflow_dispatch:
+
+# No build cache anywhere outside the runner: the kernel's build tree has the private key that signs its modules.
+permissions:
+  contents: read
+  # what GitHub vouches with for the signatures on the installers
+  id-token: write
+  packages: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGES: ghcr.io/${{ github.repository }}
+
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Versions
+        run: |
+          grep -v '^#' versions.env >> "$GITHUB_ENV"
+
+      # Named after all they are made from, as they take over an hour and rarely change.
+      - name: See if the kernel and driver are built already
+        id: tag
+        run: |
+          TAG=$PKGS-$( (echo "$PKGS_COMMIT"; cat nvidia-580/recipe/*) | sha256sum | cut -c1-12)
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          # The driver is the last of the two.
+          if .github/retry docker manifest inspect "$IMAGES/nonfree-kmod-nvidia-580-pkg:$TAG" > /dev/null; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The kernel's build tree, with its debug information, takes tens of GB.
+      - name: Free the disk
+        if: steps.tag.outputs.built != 'true'
+        run: |
+          df -h / /mnt || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell /usr/local/share/boost
+          docker system prune --all --force > /dev/null
+          df -h /
+
+      # Without garbage collection, as the driver has to be built in the very tree the kernel was:
+      # a second build of that would have another key.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.tag.outputs.built != 'true'
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              gc = false
+
+      - name: Sidero's recipes, and ours
+        if: steps.tag.outputs.built != 'true'
+        run: |
+          git init --quiet pkgs
+          git -C pkgs fetch --quiet --depth=1 https://github.com/siderolabs/pkgs "$PKGS_COMMIT"
+          git -C pkgs checkout --quiet FETCH_HEAD
+          cp -r nvidia-580/recipe pkgs/nonfree/kmod-nvidia/580
+
+      - name: Build the kernel
+        if: steps.tag.outputs.built != 'true'
+        run: |
+          while sleep 300; do df -h / | tail -1; free -m | sed -n 2p; done &
+          trap 'kill %1' EXIT
+          time make -C pkgs docker-kernel PLATFORM=linux/amd64 PROGRESS=plain \
+            TARGET_ARGS="--tag=$IMAGES/kernel:$TAG --push"
+
+      - name: Build the driver
+        if: steps.tag.outputs.built != 'true'
+        run: |
+          time make -C pkgs docker-nonfree-kmod-nvidia-580-pkg PLATFORM=linux/amd64 PROGRESS=plain \
+            TARGET_ARGS="--tag=$IMAGES/nonfree-kmod-nvidia-580-pkg:$TAG --push"
+          df -h /
+
+  talos:
+    needs: kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    outputs:
+      tag: ${{ steps.versions.outputs.tag }}
+      talos: ${{ steps.versions.outputs.talos }}
+    env:
+      KERNEL: ${{ needs.kernel.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Versions
+        id: versions
+        run: |
+          grep -v '^#' versions.env >> "$GITHUB_ENV"
+          . ./versions.env
+          echo "TAG=$TALOS-${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "tag=$TALOS-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "talos=$TALOS" >> "$GITHUB_OUTPUT"
+
+      - name: Free the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to ghcr.io
+        run: echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Check that both have the same signing key
+        run: |
+          for image in kernel nonfree-kmod-nvidia-580-pkg; do
+            .github/retry docker pull --quiet "$IMAGES/$image:$KERNEL"
+            container=$(docker create "$IMAGES/$image:$KERNEL" none)
+            mkdir "$image"
+            docker cp "$container:/usr/lib/modules" "$image/"
+            docker rm "$container" > /dev/null
+            find "$image" -name '*.ko' -print0 | xargs -0 -n1 modinfo --field=sig_key | sort -u > "$image.keys"
+            find "$image" -name '*.ko' -print0 | xargs -0 -n1 modinfo --field=vermagic | sort -u
+          done
+          test "$(wc -l < kernel.keys)" = 1
+          diff kernel.keys nonfree-kmod-nvidia-580-pkg.keys
+
+      - name: Make the extension
+        run: |
+          .github/retry docker buildx build nvidia-580/extension --platform=linux/amd64 --provenance=false --push \
+            --build-arg="KMOD=$IMAGES/nonfree-kmod-nvidia-580-pkg:$KERNEL" --tag="$IMAGES/nvidia-580:$TAG"
+
+      - name: Build Talos around our kernel
+        run: |
+          git clone --quiet --depth=1 --branch="$TALOS" https://github.com/siderolabs/talos
+          # The Makefile's own name for what its kernel must match, or a changed Talos version would go unnoticed.
+          grep --quiet "^PKGS ?= $PKGS\$" talos/Makefile
+          for target in installer-base imager; do
+            time .github/retry make -C talos "$target" PLATFORM=linux/amd64 INSTALLER_ARCH=amd64 PROGRESS=plain PUSH=true \
+              USERNAME="${GITHUB_REPOSITORY}" TAG="$TALOS" ABBREV_TAG="$TALOS" TAG_SUFFIX="-${{ github.run_number }}" \
+              PKG_KERNEL="$IMAGES/kernel:$KERNEL"
+          done
+          df -h /
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Make and sign the installers
+        run: |
+          installer() {
+            name=$1
+            shift
+            mkdir -p "out/$name"
+            .github/retry docker run --rm --volume "$PWD/out/$name:/out" "$IMAGES/imager:$TAG" installer --arch=amd64 \
+              --base-installer-image="$IMAGES/installer-base:$TAG" \
+              --system-extension-image="$IMAGES/nvidia-580:$TAG" \
+              --system-extension-image="$TOOLKIT" \
+              --system-extension-image="$GVISOR" \
+              --system-extension-image="$REALTEK" "$@"
+            .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
+              --volume "$PWD/out:/out:ro" \
+              gcr.io/go-containerregistry/crane push "/out/$name/installer-amd64.tar" "$IMAGES/$name:$TAG" | tee image
+            .github/retry cosign sign --yes "$(cat image)"
+          }
+          installer installer-nvidia-580
+          installer installer-nvidia-580-acpi-lax --extra-kernel-arg=acpi_enforce_resources=lax
+
+  test:
+    needs: talos
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ needs.talos.outputs.tag }}
+      TALOS: ${{ needs.talos.outputs.talos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet --no-install-recommends qemu-system-x86 ovmf zstd
+          sudo chmod 666 /dev/kvm
+
+      - name: Upgrade a node in a virtual machine
+        run: nvidia-580/test.sh "$IMAGES/installer-nvidia-580-acpi-lax:$TAG" "$TALOS" "$IMAGES/nvidia-580:$TAG"
+
+      # The name without the run is what a node upgrades to.
+      - name: Tag what works
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          for name in installer-nvidia-580 installer-nvidia-580-acpi-lax; do
+            # crane keeps the image's digest, which is what is signed
+            .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
+              gcr.io/go-containerregistry/crane tag "$IMAGES/$name:$TAG" "$TALOS"
+          done

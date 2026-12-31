@@ -1,0 +1,9 @@
+#!/bin/bash
+# Runs a command up to five times: ghcr.io answers now and then that it doesn't
+# have an image that it does have.
+for wait in 10 20 40 80; do
+  "$@" && exit
+  echo "failed, again in $wait s: $*" >&2
+  sleep "$wait"
+done
+exec "$@"
