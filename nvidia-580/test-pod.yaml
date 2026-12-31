@@ -1,0 +1,25 @@
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: nvidia
+handler: nvidia
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: runtime
+  namespace: default
+spec:
+  runtimeClassName: nvidia
+  restartPolicy: Never
+  # pods may come before the network does
+  tolerations:
+    - operator: Exists
+  containers:
+    - name: runtime
+      image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+      command: [uname, -a]
+      env:
+        # no card to give it
+        - name: NVIDIA_VISIBLE_DEVICES
+          value: void

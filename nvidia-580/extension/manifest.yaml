@@ -1,0 +1,10 @@
+version: v1alpha1
+metadata:
+  name: nvidia-580
+  version: 580.196.07
+  author: talos-extras
+  description: |
+    NVIDIA's proprietary kernel modules, for the kernel of the same build.
+  compatibility:
+    talos:
+      version: ">= v1.15.0"

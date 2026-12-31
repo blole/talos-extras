@@ -1,0 +1,41 @@
+name: nonfree-kmod-nvidia-580-pkg
+variant: scratch
+shell: /bin/bash
+dependencies:
+  - stage: base
+  - stage: kernel-build
+  - image: "{{ .LLVM_IMAGE }}:{{ .TOOLS_REV }}"
+steps:
+  - sources:
+      - url: https://developer.download.nvidia.com/compute/nvidia-driver/redist/nvidia_driver/linux-x86_64/nvidia_driver-linux-x86_64-580.196.07-archive.tar.xz
+        destination: nvidia.tar.xz
+        sha256: 8e2e71cc51a366331b7318b9b1d9d516918d1f46949baf722882ac77b7264df2
+        sha512: 8e75c75160bfb4ed1bedfdfcd3def0d11afd396dadacda87b34f3eb60a4f49368dae651666b6cc2f17b7d1b57702d89cb29cafb1948423336a6d728f1207a3fc
+    env:
+      ARCH: x86_64
+      LLVM: 1
+    prepare:
+      - |
+        tar xf nvidia.tar.xz --strip-components=1
+    build:
+      - |
+        cd kernel
+
+        # LLVM's binutils, for ThinLTO: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/214
+        make LD=ld.lld OBJDUMP=llvm-objdump -j $(nproc) SYSSRC=/src
+    install:
+      - |
+        mkdir -p /rootfs/usr/share/doc/nvidia-580
+        cp LICENSE /rootfs/usr/share/doc/nvidia-580/LICENSE
+
+        cd kernel
+        mkdir -p /rootfs/usr/lib/modules/$(cat /src/include/config/kernel.release)/
+        make LD=ld.lld OBJDUMP=llvm-objdump -j $(nproc) modules_install SYSSRC=/src INSTALL_MOD_PATH=/rootfs/usr INSTALL_MOD_DIR=extras INSTALL_MOD_STRIP=1
+    test:
+      - |
+        # An unsigned module would only be noticed on the node.
+        unsigned=$(find /rootfs/usr/lib/modules -name '*.ko' -exec grep -FL '~Module signature appended~' {} \+ || true)
+        test -z "$unsigned" || { echo "unsigned: $unsigned"; exit 1; }
+finalize:
+  - from: /rootfs
+    to: /
