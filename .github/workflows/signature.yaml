@@ -27,29 +27,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: v3.1.7
-
       # The image it is for is what was signed, not what the tag is by now.
       - name: Check it
         run: |
           repository=${IMAGE%:*}
           [[ $repository =~ ^ghcr\.io/${{ github.repository }}/installer-[a-z0-9-]+$ ]]
           printf %s "$SIGNATURE" > signature.json
-          digest=$(jq -r '.dsseEnvelope.payload | @base64d | fromjson | .subject[0].digest.sha256' signature.json)
-          [[ $digest =~ ^[0-9a-f]{64}$ ]]
-          cosign verify-blob-attestation --key=blole.dev.pub --rekor-threshold=0 --bundle=signature.json \
-            --type=https://sigstore.dev/cosign/sign/v1 --digest="$digest" --digestAlg=sha256
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography==51.0.1
+          digest=$("$RUNNER_TEMP/venv/bin/python" .github/check-signature.py image-signing.pub signature.json)
           echo "SIGNED=$repository@sha256:$digest" >> "$GITHUB_ENV"
 
+      # Without a date, so that sending the same one again changes nothing.
       - name: Put it with the image
         run: |
-          if cosign verify --key=blole.dev.pub --rekor-threshold=0 "$SIGNED" > /dev/null; then
-            echo "It has it already."
-            exit
-          fi
           echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
-          .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
+          .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker --env SOURCE_DATE_EPOCH=0 \
             --volume "$PWD:/workspace:ro" "$ORAS" attach --no-tty --artifact-type="$BUNDLE" "$SIGNED" "signature.json:$BUNDLE"
-          .github/retry cosign verify --key=blole.dev.pub --rekor-threshold=0 "$SIGNED"
