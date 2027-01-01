@@ -31,8 +31,9 @@ rules:
       subject: https://github.com/blole/talos-extras/.github/workflows/build.yaml@refs/heads/main
 ```
 
-Installers that a person approved also have a signature of blole.dev's own key, whose public half is [`blole.dev.pub`](blole.dev.pub).
-That key isn't on GitHub, so a node that asks for it doesn't have to trust what happens there:
+Installers that a person approved also have a signature of blole.dev's own key, whose public half is [`image-signing.pub`](image-signing.pub).
+That key isn't on GitHub, so a node that asks for it doesn't have to trust what happens there.
+It's an ML-DSA-87 key, which a quantum computer couldn't forge signatures of either; Talos checks those from 1.15 on, and cosign doesn't yet:
 
 ```yaml
 rules:
