@@ -2,7 +2,7 @@
 
 Parts for [Talos Linux](https://www.talos.dev) that Sidero doesn't build, made on GitHub's own runners.
 
-So far there is one: Talos 1.15 with NVIDIA's 580 driver.
+So far there is one that is ready: Talos 1.15 with NVIDIA's 580 driver.
 Talos 1.15 comes with 620, which has dropped the Maxwell, Pascal and Volta cards; 580 is the last driver that runs them, and NVIDIA supports it until June 2028.
 
 ## Images
@@ -65,3 +65,14 @@ A kernel and a driver with different tags don't go together, as each build of th
 
 `nvidia-580/recipe/pkg.yaml` and the extension's files come from siderolabs/pkgs and siderolabs/extensions, and are under the [MPL 2.0](LICENSE), as is the rest here.
 The driver itself is NVIDIA's, unmodified, under NVIDIA's own licence, which is in the extension as `/usr/local/share/doc/nvidia-580/LICENSE`.
+
+## 470 beside 580
+
+Kepler cards, such as the Tesla K80 and the GTX 760, need NVIDIA's 470 driver, and a kernel doesn't take two drivers that call their modules, devices and functions the same.
+`nvidia-470/rename.sh` gives 470's other names, in the part that NVIDIA ships as source, so that one machine can run old and new cards.
+`nvidia-470/test.sh` downloads both drivers, builds them and loads them side by side in a virtual machine, which has no GPU.
+
+470's own programs check the numbers of their device files, which are 580's here.
+So they need `NVreg_ModifyDeviceFiles=0` on the module, 470's files under the usual names (as in a container), and `names470.c` preloaded.
+
+No image here has 470, as its licence only allows it to be passed on unchanged.
