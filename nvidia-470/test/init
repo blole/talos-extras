@@ -1,0 +1,73 @@
+#!/bin/busybox sh
+# What test.sh's virtual machine runs, with both drivers' modules in /m and their programs in /u.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mkdir -p /tmp
+test=$(sed 's/.*test=\([^ ]*\).*/\1/' /proc/cmdline)
+
+load() {
+  file=$1
+  shift
+  insmod "/m/$file" "$@" && echo "loaded $file" || echo "refused $file"
+}
+load_580() {
+  load 580/nvidia.ko
+  load 580/nvidia-uvm.ko
+}
+# There's no card in the virtual machine, and 470 has a setting to stay without one.
+# It must not let its programs make device files, as they make those with 580's numbers.
+load_470() {
+  load 470/nvidia-470.ko NVreg_RegistryDwords="RmAllowNoGpuInit=1" NVreg_ModifyDeviceFiles=0
+  load 470/nvidia-470-uvm.ko
+}
+major() { awk -v name="$1" '$2 == name { print $1; exit }' /proc/devices; }
+
+# run <modules' version> <programs' version>, with that version's devices and
+# /proc under the names that its programs know, as a container would get them
+run() {
+  echo "== $2's programs on $1"
+  (
+    export MODULES=$1 PROGRAMS=$2 LD_LIBRARY_PATH=/u/$2:/lib64
+    if [ "$1" = 470 ]; then
+      export CTL=$(major nvidia-470-frontend) UVM=$(major nvidia-470-uvm) PRELOAD=/lib64/names470.so
+    else
+      export CTL=195 UVM=$(major nvidia-uvm) PRELOAD=
+    fi
+    unshare -m sh -c '
+      mount -t tmpfs dev /dev
+      mknod -m 666 /dev/null c 1 3
+      mknod -m 666 /dev/nvidiactl c $CTL 255
+      mknod -m 666 /dev/nvidia-uvm c $UVM 0
+      [ $MODULES = 580 ] || mount --bind /proc/driver/nvidia-470 /proc/driver/nvidia
+      export LD_PRELOAD=$PRELOAD
+      /u/$PROGRAMS/nvidia-smi 2>&1 | head -1
+      cuinit'
+  )
+}
+
+# What the kernel says from here on is about the drivers.
+dmesg -c > /dev/null
+case $test in
+  580-first) load_580; load_470 ;;
+  470-first) load_470; load_580 ;;
+  # as NVIDIA has it, which can't be beside 580
+  same-names) load_580; load same/nvidia.ko ;;
+esac
+if [ "$test" != same-names ]; then
+  grep nvidia /proc/devices
+  ls -d /proc/driver/nvidia*
+  run 580 580
+  run 470 470
+  run 580 470
+  for module in nvidia_470_uvm nvidia_470 nvidia_uvm nvidia; do
+    rmmod $module
+  done
+  echo "left: $(cat /proc/modules /proc/devices | grep -c nvidia) $(ls /proc/driver | grep -c nvidia)"
+fi
+echo "== kernel's log"
+dmesg | grep -E 'NVRM|[Nn]vidia|BUG|WARNING|Oops|Call Trace|duplicate'
+echo "== end"
+poweroff -f

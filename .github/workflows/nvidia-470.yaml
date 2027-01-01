@@ -1,0 +1,28 @@
+name: nvidia-470
+
+on:
+  push:
+    paths:
+      - .github/workflows/nvidia-470.yaml
+      - nvidia-470/**
+  workflow_dispatch:
+
+# It publishes nothing, as 470's licence only allows its modules to be passed on unchanged.
+permissions:
+  contents: read
+
+concurrency:
+  group: nvidia-470-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build both drivers and load them in a virtual machine
+        run: |
+          docker run --rm --device=/dev/kvm --volume="$PWD:/src:ro" docker.io/library/archlinux:latest \
+            /src/nvidia-470/test.sh /work
