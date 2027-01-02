@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - .github/retry
+      - .github/wait-for-step
       - .github/workflows/build.yaml
       - kernel/**
       - nvidia-580/**
@@ -112,28 +113,22 @@ jobs:
     needs: kernel
     runs-on: ubuntu-latest
     timeout-minutes: 240
-    outputs:
-      tag: ${{ steps.versions.outputs.tag }}
     env:
       KERNEL: ${{ needs.kernel.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Versions
-        id: versions
         run: |
           grep -v '^#' versions.env >> "$GITHUB_ENV"
           . ./versions.env
           # What a node says that it runs: never Sidero's own version, and another for each build.
           echo "TAG=$TALOS-blole.${{ github.run_number }}" | tee -a "$GITHUB_ENV"
-          echo "tag=$TALOS-blole.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-
-      - name: Free the disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift
-          df -h /
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # the runner goes away anyway
+          cleanup: false
 
       - name: Log in to ghcr.io
         run: echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
@@ -195,14 +190,24 @@ jobs:
             gcr.io/go-containerregistry/crane push "/out/$name/installer-amd64.tar" "$IMAGES/$name:$TAG-untested" | tee image
           .github/retry cosign sign --yes "$(cat image)"
 
+  # Not after talos, but beside it: the older Talos that it upgrades takes some minutes to start,
+  # and then it waits for the installer.
   test:
-    needs: talos
+    needs: kernel
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      TAG: ${{ needs.talos.outputs.tag }}
+    timeout-minutes: 300
+    permissions:
+      # to see when talos is done
+      actions: read
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Versions
+        run: |
+          . ./versions.env
+          echo "TAG=$TALOS-blole.${{ github.run_number }}" >> "$GITHUB_ENV"
 
       - name: Install QEMU
         run: |
@@ -211,6 +216,8 @@ jobs:
           sudo chmod 666 /dev/kvm
 
       - name: Upgrade a node in a virtual machine
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: nvidia-580/test.sh "$IMAGES/installer-nvidia-580-acpi-lax:$TAG-untested" "$TAG" "$IMAGES/nvidia-580:$TAG"
 
       # What a node upgrades to. It never moves, as each run has a version of its own.
