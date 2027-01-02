@@ -141,8 +141,10 @@ jobs:
 
       - name: Check that both have the same signing key
         run: |
+          mkdir built
+          cd built
           for image in kernel nonfree-kmod-nvidia-580-pkg; do
-            .github/retry docker pull --quiet "$IMAGES/$image:$KERNEL"
+            ../.github/retry docker pull --quiet "$IMAGES/$image:$KERNEL"
             container=$(docker create "$IMAGES/$image:$KERNEL" none)
             mkdir "$image"
             docker cp "$container:/usr/lib/modules" "$image/"
