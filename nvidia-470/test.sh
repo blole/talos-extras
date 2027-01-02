@@ -2,6 +2,9 @@
 # Builds a kernel with the 580 driver's modules and 470's under their other
 # names, and loads both in a virtual machine: in either order, with each
 # driver's own programs, and as a control 470 under its own names.
+# The drivers are built against only what the kernel's build leaves for that,
+# and signed with a key that the kernel was told to trust, made here and thrown
+# away after. Without that signature, or with another key's, it has to refuse them.
 # There's no GPU in it, so what 470 does with one is only seen on a node.
 # Everything of NVIDIA's is downloaded and stays in the work directory: 470's
 # modules may not be passed on, as its licence only allows that unchanged.
@@ -37,12 +40,21 @@ mkdir patches
 curl --fail --silent --show-error --location --retry 5 \
   "https://codeload.github.com/joanbm/nvidia-470xx-linux-mainline/tar.gz/$PATCHES" | tar xz --strip-components=1 -C patches
 
+# The drivers' key goes with the kernel it is trusted by, and the other is nobody's.
+for name in drivers other; do
+  [ -e $name.pem ] || openssl req -new -x509 -newkey rsa:4096 -sha512 -nodes -days 36500 -subj "/CN=$name" \
+    -addext keyUsage=digitalSignature -addext basicConstraints=critical,CA:FALSE \
+    -keyout $name.key -out $name.pem 2> /dev/null
+done
+
 export LLVM=1
 if [ ! -e linux/arch/x86/boot/bzImage ]; then
+  cp drivers.pem linux/certs/
   cd linux
   make defconfig kvm_guest.config > /dev/null
   # what Talos has too and a driver notices; the slab checks tell of two caches with one name
   scripts/config -e DEBUG_VM -e DEVICE_PRIVATE -e HMM_MIRROR -e MEMORY_HOTPLUG -e MEMORY_HOTREMOVE -e MODVERSIONS \
+    -e MODULE_SIG -e MODULE_SIG_FORCE -e MODULE_SIG_SHA512 --set-str SYSTEM_TRUSTED_KEYS certs/drivers.pem \
     -e SLUB_DEBUG -e X86_KERNEL_IBT -e ZONE_DEVICE \
     -d DEBUG_INFO_BTF -d DRM_I915 -d SOUND -d WERROR -d WLAN
   make olddefconfig > /dev/null
@@ -50,6 +62,17 @@ if [ ! -e linux/arch/x86/boot/bzImage ]; then
   cd ..
   echo "the kernel is built"
 fi
+
+# What other modules are built against, as distributions package it.
+rm -rf devel
+# shellcheck disable=SC2016 # for make
+make -C linux run-command KBUILD_RUN_COMMAND='$(srctree)/scripts/package/install-extmod-build '"$PWD/devel" > /dev/null
+cp linux/.config devel/
+if grep -rlE 'BEGIN (RSA |EC |ENCRYPTED )?PRIVATE KEY' devel; then
+  echo "the kernel's key may not be in there"
+  exit 1
+fi
+du -sh devel
 
 # nvidia-drm isn't wanted, so neither is what turns it on.
 sed -n 's/^apply_patch \(.*\.patch\).*/\1/p' patches/extract_and_patch | grep -v '^enable-drm-' | while read -r name; do
@@ -61,17 +84,23 @@ cp -r 470/kernel 470/same
 sed -i 's/(!is_nvswitch_present)/(0)/' 580/kernel/nvidia/nv.c
 for directory in 580/kernel 470/kernel 470/same; do
   # 470 wants to know of a kernel made by another compiler, and takes clang's version for one.
-  make -C $directory CC=clang LD=ld.lld OBJDUMP=llvm-objdump -j"$(nproc)" SYSSRC="$PWD/linux" IGNORE_CC_MISMATCH=1 \
+  make -C $directory CC=clang LD=ld.lld OBJDUMP=llvm-objdump -j"$(nproc)" SYSSRC="$PWD/devel" IGNORE_CC_MISMATCH=1 \
     NV_KERNEL_MODULES="nvidia nvidia-uvm" modules > build.log 2>&1 || { grep -iE 'error' build.log | head; exit 1; }
   echo "$directory is built"
 done
 
 rm -rf root out
-mkdir -p root/{bin,dev,lib64,m/{470,580,same},proc,sys,u} out
+mkdir -p root/{bin,dev,lib64,m/{470,580,other,same,unsigned},proc,sys,u} out
 cp 470/kernel/*.ko root/m/470/
 cp 470/same/*.ko root/m/same/
 cp 580/kernel/*.ko root/m/580/
 llvm-strip --strip-debug root/m/*/*.ko
+cp root/m/470/nvidia-470.ko root/m/unsigned/
+cp root/m/470/nvidia-470.ko root/m/other/
+devel/scripts/sign-file sha512 other.key other.pem root/m/other/nvidia-470.ko
+for module in root/m/{470,580,same}/*.ko; do
+  devel/scripts/sign-file sha512 drivers.key drivers.pem "$module"
+done
 cp "$(command -v busybox)" root/bin/
 install "$here/test/init" root/init
 for version in 470 580; do
@@ -88,7 +117,7 @@ for library in ld-linux-x86-64.so.2 libc.so.6 libdl.so.2 libm.so.6 libpthread.so
 done
 (cd root && find . | cpio --quiet -o -H newc | zstd -3 -q > ../initrd)
 
-for test in 580-first 470-first same-names; do
+for test in 580-first 470-first same-names signatures; do
   timeout 120 qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 1150 -nographic -no-reboot \
     -kernel linux/arch/x86/boot/bzImage -initrd initrd \
     -append "console=ttyS0 quiet panic=-1 initramfs_options=size=90% test=$test" < /dev/null 2>&1 | tr -d '\r' > "out/$test" ||
@@ -123,4 +152,8 @@ for test in 580-first 470-first; do
   expect $test 0 "the kernel has no complaint" 'BUG|WARNING|Oops|Call Trace|duplicate|refused'
 done
 expect same-names 1 "470 under its own names is refused" '^refused same/nvidia.ko$'
+expect signatures 1 "a driver without a signature is refused" '^refused unsigned/nvidia-470.ko$'
+expect signatures 1 "so is one with another key's" '^refused other/nvidia-470.ko$'
+expect signatures 2 "both for their signature" "can't insert .*: (Required key not available|Key was rejected by service)"
+expect signatures 1 "the same driver with ours loads" '^loaded 470/nvidia-470.ko$'
 [ $failed = 0 ] || { tail -n 200 out/*-*; exit 1; }

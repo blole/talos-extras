@@ -55,8 +55,13 @@ case $test in
   470-first) load_470; load_580 ;;
   # as NVIDIA has it, which can't be beside 580
   same-names) load_580; load same/nvidia.ko ;;
+  signatures)
+    load unsigned/nvidia-470.ko
+    load other/nvidia-470.ko
+    load_470
+    ;;
 esac
-if [ "$test" != same-names ]; then
+if [ "${test%-first}" != "$test" ]; then
   grep nvidia /proc/devices
   ls -d /proc/driver/nvidia*
   run 580 580
