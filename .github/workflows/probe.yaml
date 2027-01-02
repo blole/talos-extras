@@ -1,0 +1,17 @@
+name: probe
+on:
+  push:
+    branches: [claude/updates-probe]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh pr create --draft --base=main --head=claude/updates-probe --title="test, to be closed" --body="Tests whether a workflow here may open pull requests."
+      - run: gh pr close claude/updates-probe
