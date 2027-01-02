@@ -12,7 +12,7 @@ All are for amd64, under `ghcr.io/blole/talos-extras/`:
 - `installer-nvidia-580`: what a node is installed or upgraded with.
   It has Talos, the driver, NVIDIA's container toolkit (Sidero's own from Talos 1.14, of the same driver version), gVisor and Realtek's firmware.
 - `installer-nvidia-580-acpi-lax`: the same, with the kernel argument `acpi_enforce_resources=lax`.
-- `kernel`, `nonfree-kmod-nvidia-580-pkg`, `nvidia-580`, `installer-base`, `imager`: the steps on the way there.
+- `kernel`, `kernel-devel`, `nonfree-kmod-nvidia-580-pkg`, `nvidia-580`, `installer-base`, `imager`: the steps on the way there.
 
 The kernel and the driver are tagged with a hash of what they're made from, and only built when that changes, as it takes an hour and a half.
 Each run of the workflow makes the rest, tagged `<Talos version>-<run>`, and a run on `main` also tags the installers with just the Talos version.
@@ -50,6 +50,10 @@ rules:
 
 Talos's kernel only loads modules signed with a key that is made during the kernel's build and thrown away after it.
 So a driver of our own needs a kernel of our own, built together with it, and Talos has to be put together again around that kernel.
+The kernel also trusts one more key, `kernel/drivers.pem`, whose private half is not on GitHub.
+With that and the image `kernel-devel`, which has Talos's compilers and what the kernel leaves for building drivers, its owner can build and sign a driver later and elsewhere.
+Whoever uses these images for their own nodes should put a key of their own there, or leave it out.
+
 The workflow does it in that order, from Sidero's sources at the versions in `versions.env`:
 
 1. The kernel, unchanged, and the driver (`nvidia-580/recipe`), from [siderolabs/pkgs](https://github.com/siderolabs/pkgs).
