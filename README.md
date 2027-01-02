@@ -15,7 +15,10 @@ All are for amd64, under `ghcr.io/blole/talos-extras/`:
 - `kernel`, `kernel-devel`, `nonfree-kmod-nvidia-580-pkg`, `nvidia-580`, `installer-base`, `imager`: the steps on the way there.
 
 The kernel and the driver are tagged with a hash of what they're made from, and only built when that changes, as it takes an hour and a half.
-Each run of the workflow makes the rest, tagged `<Talos version>-<run>`, and a run on `main` also tags the installers with just the Talos version.
+Each run of the workflow makes the rest, with a version of its own such as `v1.15.0-blole.14`: Sidero's version and the run.
+A node says that it runs that one, so it can't be taken for Sidero's, and a tag never moves.
+`kernel-devel` also gets that name, for building a driver of your own for that version.
+The installers end in `-untested`, until a run on `main` has tested them in a virtual machine and tags them without it.
 
 ## Signatures
 

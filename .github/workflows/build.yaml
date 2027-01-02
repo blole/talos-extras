@@ -114,7 +114,6 @@ jobs:
     timeout-minutes: 240
     outputs:
       tag: ${{ steps.versions.outputs.tag }}
-      talos: ${{ steps.versions.outputs.talos }}
     env:
       KERNEL: ${{ needs.kernel.outputs.tag }}
     steps:
@@ -125,9 +124,9 @@ jobs:
         run: |
           grep -v '^#' versions.env >> "$GITHUB_ENV"
           . ./versions.env
-          echo "TAG=$TALOS-${{ github.run_number }}" >> "$GITHUB_ENV"
-          echo "tag=$TALOS-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          echo "talos=$TALOS" >> "$GITHUB_OUTPUT"
+          # What a node says that it runs: never Sidero's own version, and another for each build.
+          echo "TAG=$TALOS-blole.${{ github.run_number }}" | tee -a "$GITHUB_ENV"
+          echo "tag=$TALOS-blole.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - name: Free the disk
         run: |
@@ -167,10 +166,16 @@ jobs:
           grep --quiet "^PKGS ?= $PKGS\$" talos/Makefile
           for target in installer-base imager; do
             time .github/retry make -C talos "$target" PLATFORM=linux/amd64 INSTALLER_ARCH=amd64 PROGRESS=plain PUSH=true \
-              USERNAME="${GITHUB_REPOSITORY}" TAG="$TALOS" ABBREV_TAG="$TALOS" TAG_SUFFIX="-${{ github.run_number }}" \
+              USERNAME="${GITHUB_REPOSITORY}" TAG="$TAG" ABBREV_TAG="$TALOS" TAG_SUFFIX= \
               PKG_KERNEL="$IMAGES/kernel:$KERNEL"
           done
           df -h /
+
+      # so that whoever builds a driver for this version finds its kernel by the same name
+      - name: Tag the kernel's headers
+        run: |
+          .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
+            gcr.io/go-containerregistry/crane tag "$IMAGES/kernel-devel:$KERNEL" "$TAG"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
@@ -188,7 +193,7 @@ jobs:
               --system-extension-image="$REALTEK" "$@"
             .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
               --volume "$PWD/out:/out:ro" \
-              gcr.io/go-containerregistry/crane push "/out/$name/installer-amd64.tar" "$IMAGES/$name:$TAG" | tee image
+              gcr.io/go-containerregistry/crane push "/out/$name/installer-amd64.tar" "$IMAGES/$name:$TAG-untested" | tee image
             .github/retry cosign sign --yes "$(cat image)"
           }
           installer installer-nvidia-580
@@ -200,7 +205,6 @@ jobs:
     timeout-minutes: 60
     env:
       TAG: ${{ needs.talos.outputs.tag }}
-      TALOS: ${{ needs.talos.outputs.talos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -211,9 +215,9 @@ jobs:
           sudo chmod 666 /dev/kvm
 
       - name: Upgrade a node in a virtual machine
-        run: nvidia-580/test.sh "$IMAGES/installer-nvidia-580-acpi-lax:$TAG" "$TALOS" "$IMAGES/nvidia-580:$TAG"
+        run: nvidia-580/test.sh "$IMAGES/installer-nvidia-580-acpi-lax:$TAG-untested" "$TAG" "$IMAGES/nvidia-580:$TAG"
 
-      # The name without the run is what a node upgrades to.
+      # What a node upgrades to. It never moves, as each run has a version of its own.
       - name: Tag what works
         if: github.ref == 'refs/heads/main'
         run: |
@@ -221,5 +225,5 @@ jobs:
           for name in installer-nvidia-580 installer-nvidia-580-acpi-lax; do
             # crane keeps the image's digest, which is what is signed
             .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
-              gcr.io/go-containerregistry/crane tag "$IMAGES/$name:$TAG" "$TALOS"
+              gcr.io/go-containerregistry/crane tag "$IMAGES/$name:$TAG-untested" "$TAG"
           done
