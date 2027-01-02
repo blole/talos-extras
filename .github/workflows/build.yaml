@@ -13,7 +13,7 @@ on:
 # No build cache anywhere outside the runner: the kernel's build tree has the private key that signs its modules.
 permissions:
   contents: read
-  # what GitHub vouches with for the signatures on the installers
+  # what GitHub vouches with for the signature on the installer
   id-token: write
   packages: write
 
@@ -179,25 +179,21 @@ jobs:
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Make and sign the installers
+      - name: Make and sign the installer
         run: |
-          installer() {
-            name=$1
-            shift
-            mkdir -p "out/$name"
-            .github/retry docker run --rm --volume "$PWD/out/$name:/out" "$IMAGES/imager:$TAG" installer --arch=amd64 \
-              --base-installer-image="$IMAGES/installer-base:$TAG" \
-              --system-extension-image="$IMAGES/nvidia-580:$TAG" \
-              --system-extension-image="$TOOLKIT" \
-              --system-extension-image="$GVISOR" \
-              --system-extension-image="$REALTEK" "$@"
-            .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
-              --volume "$PWD/out:/out:ro" \
-              gcr.io/go-containerregistry/crane push "/out/$name/installer-amd64.tar" "$IMAGES/$name:$TAG-untested" | tee image
-            .github/retry cosign sign --yes "$(cat image)"
-          }
-          installer installer-nvidia-580
-          installer installer-nvidia-580-acpi-lax --extra-kernel-arg=acpi_enforce_resources=lax
+          name=installer-nvidia-580-acpi-lax
+          mkdir -p "out/$name"
+          .github/retry docker run --rm --volume "$PWD/out/$name:/out" "$IMAGES/imager:$TAG" installer --arch=amd64 \
+            --base-installer-image="$IMAGES/installer-base:$TAG" \
+            --extra-kernel-arg=acpi_enforce_resources=lax \
+            --system-extension-image="$IMAGES/nvidia-580:$TAG" \
+            --system-extension-image="$TOOLKIT" \
+            --system-extension-image="$GVISOR" \
+            --system-extension-image="$REALTEK"
+          .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
+            --volume "$PWD/out:/out:ro" \
+            gcr.io/go-containerregistry/crane push "/out/$name/installer-amd64.tar" "$IMAGES/$name:$TAG-untested" | tee image
+          .github/retry cosign sign --yes "$(cat image)"
 
   test:
     needs: talos
@@ -222,8 +218,6 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
-          for name in installer-nvidia-580 installer-nvidia-580-acpi-lax; do
-            # crane keeps the image's digest, which is what is signed
-            .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
-              gcr.io/go-containerregistry/crane tag "$IMAGES/$name:$TAG-untested" "$TAG"
-          done
+          # crane keeps the image's digest, which is what is signed
+          .github/retry docker run --rm --user="$(id -u)" --volume "$HOME/.docker:/docker:ro" --env DOCKER_CONFIG=/docker \
+            gcr.io/go-containerregistry/crane tag "$IMAGES/installer-nvidia-580-acpi-lax:$TAG-untested" "$TAG"

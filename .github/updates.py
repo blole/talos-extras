@@ -225,7 +225,7 @@ def describe(before: dict[str, str], after: dict[str, str]) -> tuple[str, str]:
 What changed in [Talos {new["Talos"]}](https://github.com/siderolabs/talos/releases/tag/v{new["Talos"]}).
 
 The runs of `build` and `nvidia-470` on this branch test it, which takes about two hours when the kernel or the driver changed.
-Once they have passed and this is approved, it merges by itself, in either order, and `main` then makes the installers.
+Once they have passed and this is approved, it merges by itself, in either order, and `main` then makes the installer.
 No node changes with that.
 
 To fix something in it, push to this branch: it is then left as it is.
