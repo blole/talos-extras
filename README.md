@@ -65,6 +65,13 @@ The workflow does it in that order, from Sidero's sources at the versions in `ve
 
 A kernel and a driver with different tags don't go together, as each build of the kernel has its own key.
 
+## Updates
+
+`updates.yaml` looks every day for a newer Talos, three days old, and for a newer 580 driver in Talos 1.14, the last that came with it.
+It changes `versions.env` and everything that goes with it in one pull request, and has the builds test that.
+Once those have passed and the pull request is approved, it merges by itself.
+The next minor version of Talos gets a pull request of its own once its `.1` is out.
+
 ## Licences
 
 `nvidia-580/recipe/pkg.yaml` and the extension's files come from siderolabs/pkgs and siderolabs/extensions, and are under the [MPL 2.0](LICENSE), as is the rest here.

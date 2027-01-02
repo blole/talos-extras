@@ -1,0 +1,3 @@
+# main's rules ask for an approval of a file's owner. Without this, one by a
+# workflow's own token would do.
+* @blole
