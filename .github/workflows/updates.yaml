@@ -1,0 +1,66 @@
+# Keeps versions.env and what goes with it at Sidero's newest (.github/updates.py).
+name: updates
+
+on:
+  schedule:
+    - cron: "40 5 * * *"
+  workflow_dispatch:
+  # an approval, or the builds of an approved one
+  pull_request_review:
+    types: [submitted]
+  workflow_run:
+    workflows: [build, nvidia-470]
+    types: [completed]
+  # a change of this itself, which then only says what it would do
+  push:
+    paths:
+      - .github/updates.py
+      - .github/workflows/updates.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 .github/updates.py look --dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  updates:
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_review' && github.event.review.state == 'approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'updates/')) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'updates/'))
+    # The job's, not the workflow's: a run that skips it would replace a waiting one.
+    concurrency:
+      group: updates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # to start the builds
+      actions: write
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # main's script, whatever started this
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: python3 .github/updates.py merge
+      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 .github/updates.py look
+      # GitHub stops the schedule of a public repository after 60 days without a
+      # commit, which this starts anew.
+      - if: github.event_name == 'schedule'
+        run: gh api --method=PUT "repos/$GITHUB_REPOSITORY/actions/workflows/updates.yaml/enable"
