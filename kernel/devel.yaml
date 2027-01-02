@@ -1,0 +1,29 @@
+# What a driver for this kernel is built with, outside of the kernel's own
+# build: Talos's compilers, and in /usr/src/linux what the kernel leaves for it.
+name: kernel-devel
+variant: scratch
+shell: /bin/bash
+dependencies:
+  - stage: base
+  - stage: kernel-build
+  - image: "{{ .LLVM_IMAGE }}:{{ .TOOLS_REV }}"
+steps:
+  - env:
+      ARCH: x86_64
+      LLVM: 1
+    install:
+      - |
+        cd /src
+        mkdir -p /usr/src
+        make run-command KBUILD_RUN_COMMAND='$(srctree)/scripts/package/install-extmod-build /usr/src/linux'
+        cp .config System.map /usr/src/linux/
+        # with the kernel's own key, which nobody may have
+        cd /
+        rm -rf /src
+    test:
+      - |
+        test -x /usr/src/linux/scripts/sign-file
+        ! grep -rlE 'BEGIN ([A-Z]+ )?PRIVATE KEY' /usr/src
+finalize:
+  - from: /
+    to: /
