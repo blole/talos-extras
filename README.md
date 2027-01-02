@@ -65,6 +65,7 @@ The workflow does it in that order, from Sidero's sources at the versions in `ve
 4. The installer.
 5. A test, `nvidia-580/test.sh`: a virtual machine with Talos 1.14 is upgraded to the installer, as a node would be.
    Only then does a run on `main` tag them with the plain version.
+   Its older Talos starts while the steps before are still at work.
 
 A kernel and a driver with different tags don't go together, as each build of the kernel has its own key.
 

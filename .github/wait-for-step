@@ -1,0 +1,15 @@
+#!/bin/bash
+# wait-for-step <job> <step>: waits until another job of this run has done that
+# step, for a job that has something to do before it needs that.
+set -euo pipefail
+while true; do
+  # each job once, from its newest attempt
+  state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" | jq --raw-output --arg job "$1" --arg step "$2" '
+    .jobs[] | select(.name == $job)
+    | if any(.steps[]?; .name == $step and .conclusion == "success") then "done" else .conclusion // "waiting" end') || state=waiting
+  case $state in
+    done) exit ;;
+    waiting | "") sleep 5 ;;
+    *) echo "$1: $state, without \"$2\""; exit 1 ;;
+  esac
+done

@@ -4,6 +4,7 @@
 # accepted by its kernel and with NVIDIA's container runtime.
 # The node takes our images only with this workflow's signature, which the
 # third argument, one of ours without, is to show.
+# It waits for the job `talos` to have made them, as the node takes a while to start.
 # There's no GPU in it, so what the driver does with one is only seen on a node.
 set -euo pipefail
 installer=$1 talos=$2 unsigned=$3
@@ -66,6 +67,8 @@ until_ok 300 talosctl kubeconfig --force "$KUBECONFIG"
 kubectl config set-cluster test --server=https://127.0.0.1:6443
 until_ok 600 kubectl wait node --all --for=condition=Ready --timeout=10s
 kubectl get nodes --output=wide
+
+"$here/../.github/wait-for-step" talos "Make and sign the installer"
 
 echo "== an unsigned image"
 if talosctl upgrade --image="$unsigned" --drain=false --wait --timeout=2m > unsigned.log 2>&1; then
