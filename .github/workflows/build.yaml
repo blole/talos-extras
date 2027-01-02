@@ -5,6 +5,7 @@ on:
     paths:
       - .github/retry
       - .github/workflows/build.yaml
+      - kernel/**
       - nvidia-580/**
       - versions.env
   workflow_dispatch:
@@ -40,7 +41,7 @@ jobs:
       - name: See if the kernel and driver are built already
         id: tag
         run: |
-          TAG=$PKGS-$( (echo "$PKGS_COMMIT"; cat nvidia-580/recipe/*) | sha256sum | cut -c1-12)
+          TAG=$PKGS-$( (echo "$PKGS_COMMIT"; cat kernel/* nvidia-580/recipe/*) | sha256sum | cut -c1-12)
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
@@ -75,6 +76,16 @@ jobs:
           git -C pkgs fetch --quiet --depth=1 https://github.com/siderolabs/pkgs "$PKGS_COMMIT"
           git -C pkgs checkout --quiet FETCH_HEAD
           cp -r nvidia-580/recipe pkgs/nonfree/kmod-nvidia/580
+          mkdir pkgs/kernel/devel
+          cp kernel/devel.yaml pkgs/kernel/devel/pkg.yaml
+
+      # So that drivers can be built later and elsewhere: whoever has the other half of this key signs them.
+      - name: Have the kernel trust our key for drivers
+        if: steps.tag.outputs.built != 'true'
+        run: |
+          cp kernel/drivers.pem pkgs/kernel/build/certs/
+          sed -i 's|^CONFIG_SYSTEM_TRUSTED_KEYS=""$|CONFIG_SYSTEM_TRUSTED_KEYS="certs/drivers.pem"|' pkgs/kernel/build/config-amd64
+          grep --quiet '^CONFIG_SYSTEM_TRUSTED_KEYS="certs/drivers.pem"$' pkgs/kernel/build/config-amd64
 
       - name: Build the kernel
         if: steps.tag.outputs.built != 'true'
@@ -83,6 +94,12 @@ jobs:
           trap 'kill %1' EXIT
           time make -C pkgs docker-kernel PLATFORM=linux/amd64 PROGRESS=plain \
             TARGET_ARGS="--tag=$IMAGES/kernel:$TAG --push"
+
+      - name: Keep what drivers are built with
+        if: steps.tag.outputs.built != 'true'
+        run: |
+          time make -C pkgs docker-kernel-devel PLATFORM=linux/amd64 PROGRESS=plain \
+            TARGET_ARGS="--tag=$IMAGES/kernel-devel:$TAG --push"
 
       - name: Build the driver
         if: steps.tag.outputs.built != 'true'
