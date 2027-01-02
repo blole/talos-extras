@@ -9,20 +9,20 @@ Talos 1.15 comes with 620, which has dropped the Maxwell, Pascal and Volta cards
 
 All are for amd64, under `ghcr.io/blole/talos-extras/`:
 
-- `installer-nvidia-580`: what a node is installed or upgraded with.
-  It has Talos, the driver, NVIDIA's container toolkit (Sidero's own from Talos 1.14, of the same driver version), gVisor and Realtek's firmware.
-- `installer-nvidia-580-acpi-lax`: the same, with the kernel argument `acpi_enforce_resources=lax`.
+- `installer-nvidia-580-acpi-lax`: what a node is installed or upgraded with.
+  It has Talos, the driver, NVIDIA's container toolkit (Sidero's own from Talos 1.14, of the same driver version), gVisor and Realtek's firmware, and sets the kernel argument `acpi_enforce_resources=lax`, for fan control.
+  For a node without that argument, or with more in it, give Talos's `imager` the images below, as the workflow does.
 - `kernel`, `kernel-devel`, `nonfree-kmod-nvidia-580-pkg`, `nvidia-580`, `installer-base`, `imager`: the steps on the way there.
 
 The kernel and the driver are tagged with a hash of what they're made from, and only built when that changes, as it takes an hour and a half.
 Each run of the workflow makes the rest, with a version of its own such as `v1.15.0-blole.14`: Sidero's version and the run.
 A node says that it runs that one, so it can't be taken for Sidero's, and a tag never moves.
 `kernel-devel` also gets that name, for building a driver of your own for that version.
-The installers end in `-untested`, until a run on `main` has tested them in a virtual machine and tags them without it.
+The installer's tag ends in `-untested`, until a run on `main` has tested it in a virtual machine and tags it without that.
 
 ## Signatures
 
-GitHub vouches for the installers as made by this workflow ([cosign](https://docs.sigstore.dev), keyless), so that a node can refuse anything else under their name:
+GitHub vouches for the installer as made by this workflow ([cosign](https://docs.sigstore.dev), keyless), so that a node can refuse anything else under their name:
 
 ```yaml
 apiVersion: v1alpha1
@@ -34,7 +34,7 @@ rules:
       subject: https://github.com/blole/talos-extras/.github/workflows/build.yaml@refs/heads/main
 ```
 
-Installers that a person approved also have a signature of blole.dev's own key, whose public half is [`image-signing.pub`](image-signing.pub).
+An installer that a person approved also has a signature of blole.dev's own key, whose public half is [`image-signing.pub`](image-signing.pub).
 That key isn't on GitHub, so a node that asks for it doesn't have to trust what happens there.
 It's an ML-DSA-87 key, which a quantum computer couldn't forge signatures of either; Talos checks those from 1.15 on, and cosign doesn't yet:
 
@@ -62,7 +62,7 @@ The workflow does it in that order, from Sidero's sources at the versions in `ve
 1. The kernel, unchanged, and the driver (`nvidia-580/recipe`), from [siderolabs/pkgs](https://github.com/siderolabs/pkgs).
 2. The driver as a system extension (`nvidia-580/extension`).
 3. `installer-base` and `imager`, from [siderolabs/talos](https://github.com/siderolabs/talos), with that kernel.
-4. The installers.
+4. The installer.
 5. A test, `nvidia-580/test.sh`: a virtual machine with Talos 1.14 is upgraded to the installer, as a node would be.
    Only then does a run on `main` tag them with the plain version.
 
